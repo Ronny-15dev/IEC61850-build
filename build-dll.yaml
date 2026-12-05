@@ -1,0 +1,52 @@
+name: Build iec61850.dll for Wireshark 5.0.0
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      WIRESHARK_BASE_DIR: C:\wsdev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install flex and bison
+        run: choco install -y winflexbison3
+
+      - name: Get Wireshark 5.0.0 source
+        run: git clone --depth 1 --branch v5.0.0 https://github.com/wireshark/wireshark.git C:\wsdev\wireshark
+
+      - name: Add the dissector
+        shell: pwsh
+        run: |
+          Expand-Archive iec61850-dissector-5.0.zip -DestinationPath C:\wsdev\wireshark\plugins\epan
+          Set-Content C:\wsdev\wireshark\CMakeListsCustom.txt 'set(CUSTOM_PLUGIN_SRC_DIR plugins/epan/iec61850-dissector)'
+
+      - name: Configure
+        run: cmake -S C:\wsdev\wireshark -B C:\wsdev\build -A x64 -DBUILD_wireshark=OFF -DBUILD_stratoshark=OFF -DENABLE_WERROR=OFF
+
+      - name: Build plugin
+        run: cmake --build C:\wsdev\build --config RelWithDebInfo --target iec61850 --parallel
+
+      - name: Collect DLL
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          $dll = Get-ChildItem C:\wsdev\build -Recurse -Filter iec61850.dll | Select-Object -First 1
+          if (-not $dll) { throw 'iec61850.dll was not produced' }
+          Copy-Item $dll.FullName out\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iec61850-wireshark-5.0.0-x64
+          path: out/iec61850.dll
+          if-no-files-found: error
